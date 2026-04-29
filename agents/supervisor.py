@@ -12,6 +12,7 @@ from enum import Enum
 from typing import Annotated, Any
 
 from langgraph.graph import END, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
@@ -164,7 +165,7 @@ def route_by_intent(state: AgentState) -> str:
     if intent == Intent.VISION_ACTION:    return "vision_agent"
     return "unclear"
 
-def build_supervisor_graph() -> StateGraph:
+def build_supervisor_graph() -> CompiledStateGraph:
     g = StateGraph(AgentState)
     g.add_node("classify",     classify_intent)
     g.add_node("nav_agent",    run_nav_agent)
