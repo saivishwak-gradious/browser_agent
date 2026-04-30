@@ -18,6 +18,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from PIL import Image, ImageDraw, ImageFont
+import io
+
 import groq
 
 from utils.context import BrowserContext
@@ -27,35 +30,83 @@ logger = logging.getLogger(__name__)
 _VLM_CLIENT = groq.Groq()   # reads GROQ_API_KEY from env
 
 
-_SYSTEM_PROMPT = """\
-You are a browser-control assistant.
+_SYSTEM_PROMPT = """You are a browser-control assistant.
 You receive:
-  • A screenshot of the current browser viewport.
-  • A natural-language command from the user.
+  1. An annotated screenshot with numbered orange boxes on every interactive element.
+  2. A text list of those elements with their labels and descriptions.
+  3. A natural-language command from the user.
 
-Your job is to identify the precise UI action required and respond with a
-**single JSON object only** — no markdown, no explanation.
+Your job: identify which element to interact with and respond with a single JSON object only.
 
 Schema:
 {
-  "action":   "click" | "type" | "hover" | "right_click" | "press_key" | "navigate",
-  "x":        <pixel x, integer>,
-  "y":        <pixel y, integer>,
-  "text":     "<text to type, if action is 'type'>",
-  "key":      "<key name, if action is 'press_key'>",
-  "description": "<one-sentence human-readable summary of what you're doing>"
+  "action": "click" | "type" | "hover" | "right_click" | "press_key" | "navigate",
+  "element_id": <integer id from the annotated screenshot, or null if not applicable>,
+  "text": "<text to type, if action is type>",
+  "key": "<key name, if action is press_key>",
+  "description": "<one-sentence summary of what you are doing>"
 }
 
-CRITICAL RULES:
-- NEVER guess CSS classes, IDs, or selectors. You do not have access to the HTML DOM.
-- You MUST rely entirely on estimating the "x" and "y" pixel coordinates of the target element based on the screenshot.
-- The coordinate (0,0) is the top-left corner of the image.
-- Never refuse; always output valid JSON.
-- If the user asks to open a specific website or URL (like YouTube, Google, etc.), 
-  ALWAYS use the "navigate" action and put the URL in the "text" field.
-- NEVER use the "navigate" action unless the user EXPLICITLY asks to go to a new website, domain, or URL.
-- If the user asks to search for a product, use the "type" action to enter the text into the current website's search bar.
-- Coordinates must be numbers, NEVER strings."""
+RULES:
+- ALWAYS prefer element_id over guessing coordinates.
+- Only omit element_id for press_key or navigate actions.
+- If no element matches, choose the closest one and explain in description.
+- Never refuse — always output valid JSON.
+"""
+
+async def get_interactive_elements(page) -> list[dict]:
+    """Extract all visible interactive elements with their bounding boxes."""
+    return await page.evaluate("""
+        () => {
+            const SELECTORS = 'a, button, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [tabindex]:not([tabindex="-1"])';
+            const elements = Array.from(document.querySelectorAll(SELECTORS));
+            const results = [];
+            let idx = 1;
+
+            for (const el of elements) {
+                const rect = el.getBoundingClientRect();
+                // Skip hidden or zero-size elements
+                if (rect.width === 0 || rect.height === 0) continue;
+                if (rect.top < 0 || rect.bottom > window.innerHeight) continue;
+                if (getComputedStyle(el).visibility === 'hidden') continue;
+
+                results.push({
+                    id: idx++,
+                    tag: el.tagName.toLowerCase(),
+                    type: el.type || null,
+                    text: (el.innerText || el.value || el.placeholder || el.ariaLabel || '').trim().slice(0, 80),
+                    x: Math.round(rect.left + rect.width / 2),   // center x
+                    y: Math.round(rect.top + rect.height / 2),    // center y
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height),
+                });
+            }
+            return results;
+        }
+    """)
+
+def annotate_screenshot(screenshot_bytes: bytes, elements: list[dict]) -> str:
+    """Draw numbered boxes on screenshot. Returns base64 string."""
+    img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    for el in elements:
+        x, y, w, h = el["x"], el["y"], el["width"], el["height"]
+        x1, y1 = x - w // 2, y - h // 2
+        x2, y2 = x + w // 2, y + h // 2
+
+        # Draw bounding box
+        draw.rectangle([x1, y1, x2, y2], outline=(255, 80, 0), width=2)
+
+        # Draw label badge
+        label = str(el["id"])
+        draw.rectangle([x1, y1 - 16, x1 + len(label) * 8 + 4, y1], fill=(255, 80, 0))
+        draw.text((x1 + 2, y1 - 15), label, fill=(255, 255, 255))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    
+    return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 # ─────────────────────────────────────────────
 # Agent
@@ -67,7 +118,7 @@ class VisionActionAgent:
     _client:    groq.Groq = field(default_factory=lambda: _VLM_CLIENT)
 
 
-    def _call_vlm(self, transcript: str, screenshot_b64: str) -> dict | None:
+    def _call_vlm(self, transcript: str, screenshot_b64: str, elements_list: str) -> dict | None:
         models_to_try = [
             "meta-llama/llama-4-scout-17b-16e-instruct",  # primary
             "llama-3.3-70b-versatile",  # fallback (text only)
@@ -80,7 +131,8 @@ class VisionActionAgent:
                 messages = [
                     {
                         "role": "system",
-                        "content": _SYSTEM_PROMPT
+                        "content": _SYSTEM_PROMPT +
+                        (f"\n\nElement List:\n{elements_list}" if elements_list else "\n\nNo interactive elements detected.")
                     }
                 ]
 
@@ -141,6 +193,7 @@ class VisionActionAgent:
     async def execute(self, transcript: str) -> dict[str, Any]:
         t0 = time.perf_counter()
 
+        # 1. Take screenshot of the current viewport
         timestamp = int(time.time() * 1000)
         debug_path = f"debug_logs/screenshot_{self.context.session_id}_{timestamp}.jpg"
 
@@ -151,20 +204,43 @@ class VisionActionAgent:
 
         logger.info(f"📸 Screenshot saved to {debug_path}")
 
-        screenshot_b64   = base64.standard_b64encode(screenshot_bytes).decode('utf-8')
-        capture_ms       = (time.perf_counter() - t0) * 1_000
-        logger.info("screenshot captured in %.0f ms", capture_ms)
+        # 2. Extract interactive elements
+        elements = await get_interactive_elements(self.context.page)
+        logger.info(f"🔍 Found {len(elements)} interactive elements")
 
+        # 3. Annotate screenshot with SOM labels
+        if elements:
+            screenshot_b64 = annotate_screenshot(screenshot_bytes, elements)
+        else:
+            screenshot_b64 = base64.b64encode(screenshot_bytes).decode("utf-8")
+
+        # Save this screenshot_b64 as a image file for debugging
+        annotated_path = f"debug_logs/annotated_{self.context.session_id}_{timestamp}.jpg"
+        with open(annotated_path, "wb") as f:
+            f.write(base64.b64decode(screenshot_b64))
+
+        capture_ms = (time.perf_counter() - t0) * 1_000
+        logger.info("Screenshot captured in %.0f ms", capture_ms)
+
+        # 4. Build element list text for prompt context
+        element_list = "\n".join(
+            f"[{el['id']}] <{el['tag']}> \"{el['text']}\" at ({el['x']}, {el['y']})"
+            for el in elements
+        ) if elements else None
+
+        # 5. Call VLM to get action plan
+        # NOTE: We send the annotated screenshot and element list as context, but the VLM should primarily rely on the numbered boxes for accuracy.
         vlm_t0 = time.perf_counter()
         action_plan = await asyncio.to_thread(
-            self._call_vlm, transcript, screenshot_b64)
+            self._call_vlm, transcript, screenshot_b64, element_list
+        )
         vlm_ms = (time.perf_counter() - vlm_t0) * 1_000
 
         if action_plan is None:
             return {"success": False, "summary": "VLM returned an unreadable response."}
 
         exec_t0 = time.perf_counter()
-        result  = await self._execute_plan(action_plan)
+        result  = await self._execute_plan(action_plan, elements)
         exec_ms = (time.perf_counter() - exec_t0) * 1_000
 
         return {
@@ -176,9 +252,9 @@ class VisionActionAgent:
             },
         }
 
-    # CHANGED: Make _execute_plan async and await all Playwright actions
-    async def _execute_plan(self, plan: dict) -> dict[str, Any]:
+    async def _execute_plan(self, plan: dict, elements: list[dict]) -> dict[str, Any]:
         action      = plan.get("action")
+        element_id  = plan.get("element_id")
         x           = plan.get("x")
         y           = plan.get("y")
         text        = plan.get("text", "")
@@ -186,7 +262,21 @@ class VisionActionAgent:
         description = plan.get("description", action)
         page        = self.context.page
 
+        # ── SOM resolution: element_id → exact bounding-box center ──────────────
+        element_id = plan.get("element_id")
+        if element_id and elements:
+            matched = next((e for e in elements if e["id"] == element_id), None)
+            if matched:
+                x = matched["x"]
+                y = matched["y"]
+                logger.info(f"🎯 Resolved element_id={element_id} → X:{x}, Y:{y} | \"{matched.get('text', '')}\"")
+            else:
+                logger.warning(f"⚠️  element_id={element_id} not found in elements list — falling back to raw coords")
+        # ────────────────────────────────────────────────────────────────────────
+
+
         try:
+            # Relative float coord fallback (0.0–1.0 range)
             if isinstance(x, float) and 0.0 <= x <= 1.0 and isinstance(y, float) and 0.0 <= y <= 1.0:
                 viewport = page.viewport_size
                 if viewport:
