@@ -43,11 +43,10 @@ class BrowserContext:
             user_data_dir=profile_dir,
             channel="chrome",
             headless=headless,
+            chromium_sandbox=False, # <--- DISABLES THE SANDBOX (REQUIRED FOR DOCKER/CLOUD)
             slow_mo=slow_mo,
-            viewport={"width": 1280, "height": 720},
+            viewport={"width": 1280, "height": 650},
             args=[
-                "--no-sandbox", 
-                "--disable-setuid-sandbox",
                 "--disable-blink-features=AutomationControlled" # <--- HIDES THE ROBOT FLAG
             ],
             ignore_default_args=["--enable-automation"] # <--- REMOVES THE BANNER
