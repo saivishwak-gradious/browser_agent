@@ -1,3 +1,10 @@
+"""
+Path: utils/context.py
+A singleton class to manage Playwright browser contexts for each agent session.
+This class provides methods to create, retrieve, and close browser contexts, ensuring that each agent session has its own isolated browsing environment. 
+The browser contexts are stored in a class-level registry, allowing for easy access and management throughout the agent's lifecycle.
+"""
+
 from __future__ import annotations
 
 import asyncio

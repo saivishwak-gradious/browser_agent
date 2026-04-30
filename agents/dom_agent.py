@@ -1,4 +1,5 @@
 """
+Path: agents/dom_agent.py
 DOM Manipulation Agent — Fast Path.
 
 Generates and injects vanilla JavaScript directly into the page.

@@ -1,4 +1,6 @@
 """
+Path: api/server.py
+
 FastAPI application — WebSocket endpoint for real-time voice commands.
 """
 from __future__ import annotations

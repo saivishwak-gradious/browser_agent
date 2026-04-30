@@ -1,4 +1,5 @@
 """
+Path: voice/transcriber.py
 Voice Layer — real-time audio transcription (Groq Edition).
 
 This module provides the bridge between raw audio bytes and the

@@ -1,4 +1,5 @@
 """
+Path: agents/vision_agent.py
 Vision & Action Agent — Slow Path (Groq Edition).
 
 1. Takes a screenshot of the active viewport.
