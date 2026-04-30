@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import os
 from dataclasses import dataclass, field
 from typing import ClassVar, Any
@@ -16,6 +17,10 @@ from typing import ClassVar, Any
 from playwright.async_api import Page, Playwright, async_playwright
 
 logger = logging.getLogger(__name__)
+
+# Only disable sandbox on Linux (required for Docker/rootless containers)
+# On Windows/macOS, the sandbox works natively — no flag needed
+IS_LINUX = sys.platform.startswith("linux")
 
 @dataclass
 class BrowserContext:
@@ -50,16 +55,22 @@ class BrowserContext:
             user_data_dir=profile_dir,
             channel="chrome",
             headless=headless,
-            chromium_sandbox=False, # <--- DISABLES THE SANDBOX (REQUIRED FOR DOCKER/CLOUD)
+            chromium_sandbox=not IS_LINUX, # <--- DISABLES THE SANDBOX (REQUIRED FOR DOCKER/CLOUD)
             slow_mo=slow_mo,
             viewport={"width": 1280, "height": 650},
-            args=[
-                "--disable-blink-features=AutomationControlled" # <--- HIDES THE ROBOT FLAG
-            ],
+            args=[],
             ignore_default_args=["--enable-automation"] # <--- REMOVES THE BANNER
         )
 
         page = browser_context.pages[0] if browser_context.pages else await browser_context.new_page()
+
+        # Mask navigator.webdriver on every page/frame before any scripts run
+        await browser_context.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', {
+                get: () => undefined
+            });
+        """)
+
         await page.goto(start_url)
 
         ctx = cls(
