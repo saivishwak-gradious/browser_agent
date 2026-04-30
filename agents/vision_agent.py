@@ -140,7 +140,16 @@ class VisionActionAgent:
     async def execute(self, transcript: str) -> dict[str, Any]:
         t0 = time.perf_counter()
 
-        screenshot_bytes = await self.context.page.screenshot(type="jpeg", quality=80)
+        timestamp = int(time.time() * 1000)
+        debug_path = f"debug_logs/screenshot_{self.context.session_id}_{timestamp}.jpg"
+
+        screenshot_bytes = await self.context.page.screenshot(
+            path=debug_path, 
+            type="jpeg", quality=80
+        )
+
+        logger.info(f"📸 Screenshot saved to {debug_path}")
+
         screenshot_b64   = base64.standard_b64encode(screenshot_bytes).decode('utf-8')
         capture_ms       = (time.perf_counter() - t0) * 1_000
         logger.info("screenshot captured in %.0f ms", capture_ms)

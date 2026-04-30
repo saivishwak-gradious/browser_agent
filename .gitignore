@@ -2,6 +2,7 @@
 __pycache__
 *.py[cod]
 *$py.class
+*.pyc
 
 # Virtual environments
 venv/
@@ -43,7 +44,13 @@ Thumbs.db
 .cache/
 
 # Logs
-logs
+*.log
+debug_logs/
+
+# Photos
+*.jpg
+*.jpeg
+*.png
 
 # Zip files
 *.zip
