@@ -2,7 +2,7 @@
 Path: agents/supervisor.py
 Supervisor Agent — routes transcribed voice commands to the correct sub-agent.
 python -m api.server
-curl -X POST "http://localhost:8000/sessions?headless=false&start_url=https://stackoverflow.com/"
+curl -X POST "http://localhost:8000/sessions?headless=false&start_url=https://www.google.com/"
 """
 from __future__ import annotations
 

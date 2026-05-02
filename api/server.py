@@ -249,10 +249,30 @@ async def voice_ws(ws: WebSocket):
 
     except Exception as e:
         logger.error(f"WebSocket fatal error: {e}")
-# if __name__ == "__main__":
-#     uvicorn.run("api.server:app", host="0.0.0.0", port=8000, reload=True, loop="none")
 
-# ... (all your imports)
+app.get("/")
+async def root():
+    return {"message": "Voice Browser Agent is running. Connect via WebSocket at /ws/voice."}
+
+app.get("/health")
+async def health_check():
+    return {"status": "ok"}
+
+# Server index.html
+@app.get("/agent")
+async def get_agent_ui():
+    from fastapi.responses import HTMLResponse
+    with open("index.html", "r", encoding="utf-8") as f:
+        html_content = f.read()
+    return HTMLResponse(content=html_content, status_code=200)
+
+# Server voice-agent-pip.html
+@app.get("/agent-pip")
+async def get_agent_ui():
+    from fastapi.responses import HTMLResponse
+    with open("voice-agent-pip.html", "r", encoding="utf-8") as f:
+        html_content = f.read()
+    return HTMLResponse(content=html_content, status_code=200)
 
 if __name__ == "__main__":
     # Ensure the policy is applied in the main thread
@@ -261,9 +281,9 @@ if __name__ == "__main__":
 
     # We create the server configuration manually
     config = uvicorn.Config(
-        "api.server:app", 
-        host="0.0.0.0", 
-        port=8000, 
+        "api.server:app",
+        host="127.0.0.1",
+        port=8000,
         reload=False,  # CRITICAL: MUST be False on Windows for Playwright
         loop="asyncio"
     )
