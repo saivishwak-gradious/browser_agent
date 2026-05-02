@@ -325,8 +325,13 @@ class VisionActionAgent:
                 if x is not None and y is not None:
                     # Click the search bar
                     await page.mouse.click(x, y)
+                
+                # Clear the text if it's an input field (best effort)
+                await page.keyboard.press("Control+A")
+                
                 # Type the text the AI provided
                 await page.keyboard.type(text, delay=30)
+                
                 # ADD THIS LINE: Force Playwright to hit Enter!
                 await page.keyboard.press("Enter")
                 logger.info("⌨️ Typed text and pressed Enter.")
