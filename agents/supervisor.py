@@ -2,7 +2,7 @@
 Path: agents/supervisor.py
 Supervisor Agent — routes transcribed voice commands to the correct sub-agent.
 python -m api.server
-curl -X POST "http://localhost:8000/sessions?headless=false&start_url=https://www.google.com/"
+curl -X POST "http://localhost:8000/sessions?headless=false&start_url=https://github.com/"
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from typing_extensions import TypedDict
 
 from agents.dom_agent import DOMManipulationAgent
 from agents.vision_agent import VisionActionAgent
+from agents.demo_agent import DemoAgent
 from utils.context import BrowserContext
 
 logger = logging.getLogger(__name__)
@@ -31,11 +32,12 @@ class Intent(str, Enum):
     NAVIGATION       = "navigation"         # New fast path for URLs
     DOM_MANIPULATION = "dom_manipulation"   # fast path
     VISION_ACTION    = "vision_action"      # slow path
+    DEMO_ACTION      = "demo_action"        # predefined demo sequence
     UNCLEAR          = "unclear"
 
 # New Navigation Pattern to catch URLs
 _NAV_PATTERNS: list[re.Pattern] = [
-    re.compile(r"\b(go to|open|navigate to|visit)\s+(https?://)?([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b", re.I),
+    re.compile(r"\b(go to|open|navigate to|visit)\s+(.+)$", re.I),
 ]
 
 _DOM_PATTERNS: list[re.Pattern] = [
@@ -54,6 +56,26 @@ _VISION_PATTERNS: list[re.Pattern] = [
     re.compile(r"\b(drag|drop|hover|right.?click)\b", re.I),
     re.compile(r"\b(first|second|third|last|\d+th)\s+(result|article|link|item)\b", re.I),
 ]
+
+# User might say "run the demo", "show me the demo", "How to create access tokens in github?"
+_DEMO_PATTERNS: list[re.Pattern] = [
+    # "run the demo", "start demo", "show me the demo"
+    re.compile(r"\b(run|start|show)\b.*\bdemo\b", re.I),
+
+    # "how to create/make/generate access token(s) in github"
+    re.compile(r"\b(how|can)\b.*(create|make|generate|set\s+up).*(access\s*token|personal\s+access)", re.I),
+
+    # "github access token" or "github personal access token"
+    re.compile(r"\bgithub\b.*(access\s*token|personal\s+access)", re.I),
+
+    # reverse: "access token in/on/for github"
+    re.compile(r"\baccess\s*token\b.*(in|on|for)\s+github", re.I),
+]
+
+# Minimum demo score needed to claim DEMO_ACTION over competing intents
+_DEMO_MIN_SCORE = 1.0
+# Weight multiplier: demo patterns are more specific, so reward them more
+_DEMO_WEIGHT    = 2.0
 
 # ─────────────────────────────────────────────
 # State shared across all graph nodes
@@ -78,43 +100,89 @@ def classify_intent(state: AgentState) -> AgentState:
     text = state["transcript"]
     extracted_url = None
 
-    # 1. Check Navigation First (Highest Priority)
+    # ── Priority 1: Navigation (deterministic URL match) ──────────────────
     nav_match = next((p.search(text) for p in _NAV_PATTERNS if p.search(text)), None)
     if nav_match:
-        domain = nav_match.group(3)
-        extracted_url = f"https://{domain}" if not domain.startswith("http") else domain
+        extracted_url = nav_match.group(2).strip().rstrip(".!?")
         intent = Intent.NAVIGATION
         confidence = 1.0
     else:
-        # 2. Check DOM vs Vision
+        # 2. Check for DOM vs Vision vs Demo
         dom_score    = sum(1 for p in _DOM_PATTERNS    if p.search(text))
         vision_score = sum(1 for p in _VISION_PATTERNS if p.search(text))
-        total = dom_score + vision_score or 1
+        demo_score   = sum(1 for p in _DEMO_PATTERNS   if p.search(text))
+        
+        # Apply weight so specific demo patterns aren't drowned by noisy counts
+        weighted_demo = demo_score * _DEMO_WEIGHT
+        total = dom_score + vision_score + weighted_demo or 1
 
-        if dom_score > vision_score:
-            intent = Intent.DOM_MANIPULATION
+        # ── Priority 2: Demo (explicit intent, high specificity) ───────────
+        if demo_score >= _DEMO_MIN_SCORE and weighted_demo >= max(dom_score, vision_score):
+            intent     = Intent.DEMO_ACTION
+            confidence = weighted_demo / total
+
+        # ── Priority 3: DOM (fast, structural actions) ─────────────────────
+        elif dom_score > vision_score:
+            intent     = Intent.DOM_MANIPULATION
             confidence = dom_score / total
+
+        # ── Priority 4: Vision (element-level interaction) ─────────────────
         elif vision_score > 0:
-            intent = Intent.VISION_ACTION
+            intent     = Intent.VISION_ACTION
             confidence = vision_score / total
+
+        # ── Fallback ───────────────────────────────────────────────────────
         else:
-            intent = Intent.VISION_ACTION
+            intent     = Intent.UNCLEAR
             confidence = 0.0
+        
+        # # 2. Check DOM vs Vision
+        # dom_score    = sum(1 for p in _DOM_PATTERNS    if p.search(text))
+        # vision_score = sum(1 for p in _VISION_PATTERNS if p.search(text))
+        # total = dom_score + vision_score or 1
+
+        # if dom_score > vision_score:
+        #     intent = Intent.DOM_MANIPULATION
+        #     confidence = dom_score / total
+        # elif vision_score > 0:                # implies vision_score >= demo_score
+        #     intent = Intent.VISION_ACTION
+        #     confidence = vision_score / total
+        # else:
+        #     intent = Intent.VISION_ACTION
+        #     confidence = 0.0
 
     elapsed_ms = (time.perf_counter() - t0) * 1_000
-    logger.info("classify_intent | text=%r → %s (%.0f ms)", text, intent.value, elapsed_ms)
+    logger.info(
+        "classify_intent | text=%r → %s (%.0f ms)", 
+        text, intent.value, elapsed_ms)
 
     return {
         **state,
-        "intent": intent,
-        "confidence": confidence,
-        "extracted_url": extracted_url,
-        "routing_latency_ms": elapsed_ms,
+        "intent":               intent,
+        "confidence":           confidence,
+        "extracted_url":        extracted_url,
+        "routing_latency_ms":   elapsed_ms,
     }
 
 async def run_nav_agent(state: AgentState) -> AgentState:
     ctx = BrowserContext.get(state["session_id"])
-    url = state["extracted_url"]
+    target = state["extracted_url"]
+
+    common_sites = {
+        "google": "https://www.google.com",
+        "youtube": "https://www.youtube.com",
+        "github": "https://www.github.com",
+        "linkedin": "https://www.linkedin.com",
+        "gmail": "https://mail.google.com",
+    }
+
+    url = common_sites.get(target.lower(), None)
+
+    if url is None:
+        if "." in target:
+            url = target if target.startswith("http") else f"https://{target}"
+        else:
+            url = f"https://www.{target.replace(' ', '')}.com"
     
     try:
         await ctx.page.goto(url)
@@ -148,6 +216,16 @@ async def run_vision_agent(state: AgentState) -> AgentState:
         "messages": state["messages"] + [{"role": "assistant", "content": f"[VISION] {result.get('summary', '')}"}],
     }
 
+async def run_demo_agent(state: AgentState) -> AgentState:
+    ctx    = BrowserContext.get(state["session_id"])
+    agent  = DemoAgent(ctx)
+    result = await agent.execute() 
+    return {
+        **state,
+        "action_result": result,
+        "messages": state["messages"] + [{"role": "assistant", "content": f"[DEMO] {result.get('summary', '')}"}],
+    }
+
 def handle_unclear(state: AgentState) -> AgentState:
     return {
         **state,
@@ -164,6 +242,7 @@ def route_by_intent(state: AgentState) -> str:
     if intent == Intent.NAVIGATION:       return "nav_agent"
     if intent == Intent.DOM_MANIPULATION: return "dom_agent"
     if intent == Intent.VISION_ACTION:    return "vision_agent"
+    if intent == Intent.DEMO_ACTION:      return "demo_agent"
     return "unclear"
 
 def build_supervisor_graph() -> CompiledStateGraph:
@@ -172,6 +251,7 @@ def build_supervisor_graph() -> CompiledStateGraph:
     g.add_node("nav_agent",    run_nav_agent)
     g.add_node("dom_agent",    run_dom_agent)
     g.add_node("vision_agent", run_vision_agent)
+    g.add_node("demo_agent",   run_demo_agent)
     g.add_node("unclear",      handle_unclear)
 
     g.set_entry_point("classify")
@@ -179,12 +259,14 @@ def build_supervisor_graph() -> CompiledStateGraph:
         "nav_agent":    "nav_agent",
         "dom_agent":    "dom_agent",
         "vision_agent": "vision_agent",
+        "demo_agent":   "demo_agent",
         "unclear":      "unclear",
     })
 
     g.add_edge("nav_agent",    END)
     g.add_edge("dom_agent",    END)
     g.add_edge("vision_agent", END)
+    g.add_edge("demo_agent",   END)
     g.add_edge("unclear",      END)
     return g.compile()
 

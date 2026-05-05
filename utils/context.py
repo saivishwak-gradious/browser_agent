@@ -38,7 +38,7 @@ class BrowserContext:
         session_id:  str,
         headless:    bool = False, # Set to True when deploying to the cloud!
         start_url:   str  = "about:blank",
-        slow_mo:     int  = 50,
+        slow_mo:     int  = 500, # Slow down actions for better demo recording; adjust as needed
     ) -> "BrowserContext":
         if session_id in cls._registry:
             return cls._registry[session_id]

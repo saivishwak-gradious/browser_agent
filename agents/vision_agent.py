@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 import io
 
 import groq
+from playwright.async_api import Page
 
 from utils.context import BrowserContext
 
@@ -54,7 +55,7 @@ RULES:
 - Never refuse — always output valid JSON.
 """
 
-async def get_interactive_elements(page) -> list[dict]:
+async def get_interactive_elements(page: Page) -> list[dict]:
     """Extract all visible interactive elements with their bounding boxes."""
     return await page.evaluate("""
         () => {
@@ -86,7 +87,7 @@ async def get_interactive_elements(page) -> list[dict]:
     """)
 
 def annotate_screenshot(screenshot_bytes: bytes, elements: list[dict]) -> str:
-    """Draw numbered boxes on screenshot. Returns base64 string."""
+    """Draw numbered boxes on screenshot. Returns `base64` string."""
     img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGB")
     draw = ImageDraw.Draw(img)
 

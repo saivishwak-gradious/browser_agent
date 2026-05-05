@@ -213,7 +213,6 @@ async def voice_ws(ws: WebSocket):
                         file=audio_file,
                         model="whisper-large-v3-turbo",
                         language="en",
-                        prompt="leap.gradious.com",
                         response_format="json",
                         temperature=0.0
                     )
@@ -263,14 +262,6 @@ async def health_check():
 async def get_agent_ui():
     from fastapi.responses import HTMLResponse
     with open("index.html", "r", encoding="utf-8") as f:
-        html_content = f.read()
-    return HTMLResponse(content=html_content, status_code=200)
-
-# Server voice-agent-pip.html
-@app.get("/agent-pip")
-async def get_agent_ui():
-    from fastapi.responses import HTMLResponse
-    with open("voice-agent-pip.html", "r", encoding="utf-8") as f:
         html_content = f.read()
     return HTMLResponse(content=html_content, status_code=200)
 
