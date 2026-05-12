@@ -57,7 +57,7 @@ async def create_session(headless: bool = False, start_url: str = "https://www.g
         session_id=session_id,
         headless=headless,
         start_url=start_url,
-        slow_mo=50,
+        slow_mo=500,            # Slow down actions for better demo recording; adjust as needed
     )
     return {"session_id": session_id, "start_url": start_url}
 
