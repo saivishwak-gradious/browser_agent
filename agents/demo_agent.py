@@ -51,22 +51,22 @@ STEPS: list[dict] = [
     },
     {
         "action": "click",
-        "selector": "a[href='/settings/profile']",
+        "selector": 'a[href="/settings/profile"]',
         "message": "⚙️ Navigating to Settings — this is where account preferences live...",
     },
     {
         "action": "click",
-        "selector": "a[href='/settings/apps']",
+        "selector": 'a[href="/settings/apps"]',
         "message": "🔧 Opening the Integrations section — Developer Settings is just below here...",
     },
     {
         "action": "click",
-        "selector": "//*[@id='personal-access-tokens-menu-item']",
+        "selector": '//*[@id="personal-access-tokens-menu-item"]',
         "message": "🔑 Clicking Personal Access Tokens in the Developer Settings menu...",
     },
     {
         "action": "click",
-        "selector": "a[href='/settings/tokens']",
+        "selector": 'a[href="/settings/tokens"]',
         "message": "📋 Entering the Personal Access Tokens (classic) page — here you can see and create tokens...",
     },
     {
